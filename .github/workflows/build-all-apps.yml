@@ -3,37 +3,63 @@ name: Build Aither App Files
 on:
   workflow_dispatch:
     inputs:
-      target:
-        description: The single app to build in this run
+      app_name:
+        description: The single Aither app to build
         required: true
         type: choice
         default: AitherAppDownloads
         options:
+          - AitherAI
+          - AitherApps
           - AitherAppDownloads
+          - AitherCalculator
+          - AitherChat
+          - AitherClock
+          - AitherDashboard
+          - AitherError404
+          - AitherFiles
+          - AitherGaming
+          - AitherHomeOS
+          - AitherMail
+          - AitherMaps
+          - AitherNexus
+          - AitherNotes
+          - AitherPrivacy
+          - AitherSignIn
+          - AitherTerms
+          - AitherWeather
+          - AitherWeb
+  repository_dispatch:
+    types:
+      - build-aither-app
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: aither-build-${{ inputs.target }}-${{ github.ref }}
+  group: aither-build-${{ github.event.client_payload.app_name || inputs.app_name || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   authorize:
-    name: Prepare ${{ inputs.target }} App Files
+    name: Prepare ${{ github.event.client_payload.app_name || inputs.app_name }} App Files
     runs-on: ubuntu-latest
-    outputs:
-      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+    env:
+      APP_NAME: ${{ github.event.client_payload.app_name || inputs.app_name }}
     steps:
-      - name: Set single-app build metadata
-        id: meta
+      - name: Validate requested app
         shell: bash
-        env:
-          APP_NAME: ${{ inputs.target }}
         run: |
           set -euo pipefail
-          echo "artifact_name=${APP_NAME} App Files" >> "$GITHUB_OUTPUT"
+          case "$APP_NAME" in
+            AitherAI|AitherApps|AitherAppDownloads|AitherCalculator|AitherChat|AitherClock|AitherDashboard|AitherError404|AitherFiles|AitherGaming|AitherHomeOS|AitherMail|AitherMaps|AitherNexus|AitherNotes|AitherPrivacy|AitherSignIn|AitherTerms|AitherWeather|AitherWeb)
+              ;;
+            *)
+              echo "::error::Unknown or excluded app: $APP_NAME"
+              exit 1
+              ;;
+          esac
           echo "## ${APP_NAME} App Files" >> "$GITHUB_STEP_SUMMARY"
           echo "This run is scoped to ${APP_NAME} only." >> "$GITHUB_STEP_SUMMARY"
 
