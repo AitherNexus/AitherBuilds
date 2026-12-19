@@ -35,7 +35,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: ${{ github.event_name == 'schedule' && 'aither-build-poller' || format('aither-build-{0}', github.event.client_payload.app_name || inputs.app_name || github.run_id) }}
+  group: ${{ github.event_name == 'schedule' && 'aither-build-poller' || format('aither-build-{0}', github.event.client_payload.commit_sha || github.event.client_payload.app_name || inputs.app_name || github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -148,23 +148,32 @@ jobs:
           while IFS='|' read -r app project; do
             [[ -n "$app" ]] || continue
             encoded_project="$(printf '%s' "$project" | jq -sRr @uri)"
-            latest="$(curl --fail --silent --show-error \
+            commits="$(curl --fail --silent --show-error \
               --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
-              "https://gitlab.com/api/v4/projects/$encoded_project/repository/commits?ref_name=main&per_page=1" \
-              | jq -er '.[0].id')"
+              "https://gitlab.com/api/v4/projects/$encoded_project/repository/commits?ref_name=main&per_page=100")"
+            latest="$(jq -er '.[0].id' <<< "$commits")"
             previous="$(jq -r --arg app "$app" '.[$app] // ""' "$state")"
             if [[ -n "$previous" && "$latest" != "$previous" ]]; then
-              payload="$(jq -n --arg app "$app" --arg project "$project" --arg sha "$latest" \
-                '{event_type:"build-aither-app",client_payload:{app_name:$app,source_project:$project,source_ref:"main",commit_sha:$sha}}')"
-              curl --fail --silent --show-error \
-                --request POST \
-                --header "Accept: application/vnd.github+json" \
-                --header "Authorization: Bearer $GH_TOKEN" \
-                --header "X-GitHub-Api-Version: 2022-11-28" \
-                --header "Content-Type: application/json" \
-                --data "$payload" \
-                "https://api.github.com/repos/AitherNexus/AitherBuilds/dispatches"
-              echo "Dispatched $app for $latest"
+              new_commits="$(jq -r --arg previous "$previous" '
+                [.[].id] as $ids |
+                ($ids | index($previous)) as $idx |
+                if $idx == null then .[0:1][] | .id
+                else .[0:$idx] | reverse[] | .id end
+              ' <<< "$commits")"
+              while IFS= read -r commit_sha; do
+                [[ -n "$commit_sha" ]] || continue
+                payload="$(jq -n --arg app "$app" --arg project "$project" --arg sha "$commit_sha" \
+                  '{event_type:"build-aither-app",client_payload:{app_name:$app,source_project:$project,source_ref:"main",commit_sha:$sha}}')"
+                curl --fail --silent --show-error \
+                  --request POST \
+                  --header "Accept: application/vnd.github+json" \
+                  --header "Authorization: Bearer $GH_TOKEN" \
+                  --header "X-GitHub-Api-Version: 2022-11-28" \
+                  --header "Content-Type: application/json" \
+                  --data "$payload" \
+                  "https://api.github.com/repos/AitherNexus/AitherBuilds/dispatches"
+                echo "Dispatched $app for $commit_sha"
+              done <<< "$new_commits"
             fi
             jq --arg app "$app" --arg sha "$latest" '.[$app] = $sha' "$state" > "$state.tmp"
             mv "$state.tmp" "$state"
