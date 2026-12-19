@@ -1,6 +1,8 @@
 name: Build Aither App Files
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       app_name:
@@ -29,15 +31,16 @@ on:
       - build-aither-app
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 concurrency:
-  group: aither-build-${{ github.event.client_payload.app_name || inputs.app_name || github.run_id }}
+  group: ${{ github.event_name == 'schedule' && 'aither-build-poller' || format('aither-build-{0}', github.event.client_payload.app_name || inputs.app_name || github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   authorize:
+    if: github.event_name != 'schedule'
     name: Prepare ${{ github.event.client_payload.app_name || inputs.app_name }} App Files
     runs-on: ubuntu-latest
     env:
@@ -93,3 +96,99 @@ jobs:
             --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
             "https://gitlab.com/api/v4/user" \
             | jq -r '"Authenticated to GitLab as @" + .username'
+
+  detect-gitlab-changes:
+    if: github.event_name == 'schedule'
+    name: Detect app source changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out AitherBuilds state
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Request GitHub Actions identity token
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=aither-build-apps")"
+          identity_token="$(jq -er '.value' <<< "$response")"
+          echo "::add-mask::$identity_token"
+          echo "identity_token=$identity_token" >> "$GITHUB_OUTPUT"
+
+      - name: Retrieve GitLab token from Render-hosted Aither Backend
+        id: token
+        shell: bash
+        env:
+          IDENTITY_TOKEN: ${{ steps.identity.outputs.identity_token }}
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $IDENTITY_TOKEN" \
+            "https://aitherbackend.onrender.com/api/build/gitlab-token")"
+          gitlab_token="$(jq -er '.token' <<< "$response")"
+          echo "::add-mask::$gitlab_token"
+          echo "gitlab_token=$gitlab_token" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch one build for each changed app
+        env:
+          GITLAB_TOKEN: ${{ steps.token.outputs.gitlab_token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=".github/build-state.json"
+          mkdir -p .github
+          if [[ ! -f "$state" ]]; then
+            printf '{}\n' > "$state"
+          fi
+          while IFS='|' read -r app project; do
+            [[ -n "$app" ]] || continue
+            encoded_project="$(printf '%s' "$project" | jq -sRr @uri)"
+            latest="$(curl --fail --silent --show-error \
+              --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              "https://gitlab.com/api/v4/projects/$encoded_project/repository/commits?ref_name=main&per_page=1" \
+              | jq -er '.[0].id')"
+            previous="$(jq -r --arg app "$app" '.[$app] // ""' "$state")"
+            if [[ -n "$previous" && "$latest" != "$previous" ]]; then
+              payload="$(jq -n --arg app "$app" --arg project "$project" --arg sha "$latest" \
+                '{event_type:"build-aither-app",client_payload:{app_name:$app,source_project:$project,source_ref:"main",commit_sha:$sha}}')"
+              curl --fail --silent --show-error \
+                --request POST \
+                --header "Accept: application/vnd.github+json" \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header "X-GitHub-Api-Version: 2022-11-28" \
+                --header "Content-Type: application/json" \
+                --data "$payload" \
+                "https://api.github.com/repos/AitherNexus/AitherBuilds/dispatches"
+              echo "Dispatched $app for $latest"
+            fi
+            jq --arg app "$app" --arg sha "$latest" '.[$app] = $sha' "$state" > "$state.tmp"
+            mv "$state.tmp" "$state"
+          done <<'APPS'
+          AitherAI|aithernexus/AitherAI
+          AitherApps|aithernexus/AitherApps
+          AitherCalculator|aithernexus/AitherCalculator
+          AitherChat|aithernexus/aitherchat
+          AitherClock|aithernexus/AitherClock
+          AitherDashboard|aithernexus/AitherDashboard
+          AitherFiles|aithernexus/AitherFiles
+          AitherGaming|aithernexus/AitherGaming
+          AitherMail|aithernexus/AitherMail
+          AitherMaps|aithernexus/AitherMaps
+          AitherNexus|aithernexus/AitherNexus
+          AitherNotes|aithernexus/AitherNotes
+          AitherSignIn|aithernexus/aithersignin
+          AitherWeather|aithernexus/aitherweather
+          AitherWeb|aithernexus/AitherWeb
+          APPS
+          if ! git diff --quiet -- "$state"; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$state"
+            git commit -m "chore: update AitherBuilds source checkpoints [skip ci]"
+            git push
+          fi
