@@ -26,8 +26,10 @@ concurrency:
 
 jobs:
   authorize:
-    name: Authorize build through Aither Backend
+    name: Retrieve GitLab token securely from Aither Backend
     runs-on: ubuntu-latest
+    outputs:
+      gitlab_token: ${{ steps.token.outputs.gitlab_token }}
     steps:
       - name: Request GitHub Actions identity token
         id: identity
@@ -41,7 +43,7 @@ jobs:
           echo "::add-mask::$identity_token"
           echo "identity_token=$identity_token" >> "$GITHUB_OUTPUT"
 
-      - name: Retrieve GitHub token from Render-hosted Aither Backend
+      - name: Retrieve GitLab token from Render-hosted Aither Backend
         id: token
         shell: bash
         env:
@@ -50,15 +52,17 @@ jobs:
           set -euo pipefail
           response="$(curl --fail --silent --show-error \
             -H "Authorization: Bearer $IDENTITY_TOKEN" \
-            "https://aitherbackend.onrender.com/api/build/github-token")"
-          github_token="$(jq -er '.token' <<< "$response")"
-          echo "::add-mask::$github_token"
-          echo "github_token=$github_token" >> "$GITHUB_OUTPUT"
+            "https://aitherbackend.onrender.com/api/build/gitlab-token")"
+          gitlab_token="$(jq -er '.token' <<< "$response")"
+          echo "::add-mask::$gitlab_token"
+          echo "gitlab_token=$gitlab_token" >> "$GITHUB_OUTPUT"
 
-      - name: Verify GitHub token access
+      - name: Verify GitLab token access
         env:
-          GH_TOKEN: ${{ steps.token.outputs.github_token }}
+          GITLAB_TOKEN: ${{ steps.token.outputs.gitlab_token }}
         run: |
           set -euo pipefail
-          gh api user --jq '"Authenticated as @" + .login'
-          gh api repos/AitherNexus/AitherBuilds --jq '"Repository access confirmed: " + .full_name'
+          curl --fail --silent --show-error \
+            --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+            "https://gitlab.com/api/v4/user" \
+            | jq -r '"Authenticated to GitLab as @" + .username'
