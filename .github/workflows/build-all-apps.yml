@@ -1,13 +1,13 @@
 name: Build Aither App Files
-run-name: ${{ inputs.target }} App Files
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: The single app to build
+        description: The single app to build in this run
         required: true
         type: choice
+        default: AitherAppDownloads
         options:
           - AitherAppDownloads
 
@@ -21,12 +21,22 @@ concurrency:
 
 jobs:
   authorize:
-    name: Authorize build for ${{ inputs.target }}
+    name: Prepare ${{ inputs.target }} App Files
     runs-on: ubuntu-latest
-    env:
-      APP_NAME: ${{ inputs.target }}
-      APP_FILES_NAME: ${{ inputs.target }} App Files
+    outputs:
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
     steps:
+      - name: Set single-app build metadata
+        id: meta
+        shell: bash
+        env:
+          APP_NAME: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          echo "artifact_name=${APP_NAME} App Files" >> "$GITHUB_OUTPUT"
+          echo "## ${APP_NAME} App Files" >> "$GITHUB_STEP_SUMMARY"
+          echo "This run is scoped to ${APP_NAME} only." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Request GitHub Actions identity token
         id: identity
         shell: bash
@@ -62,8 +72,3 @@ jobs:
             --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
             "https://gitlab.com/api/v4/user" \
             | jq -r '"Authenticated to GitLab as @" + .username'
-
-      - name: Confirm single-app build target
-        run: |
-          echo "Selected app: $APP_NAME"
-          echo "Build artifact name: $APP_FILES_NAME"
