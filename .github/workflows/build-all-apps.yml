@@ -11,22 +11,17 @@ on:
         options:
           - AitherAI
           - AitherApps
-          - AitherAppDownloads
           - AitherCalculator
           - AitherChat
           - AitherClock
           - AitherDashboard
-          - AitherError404
           - AitherFiles
           - AitherGaming
-          - AitherHomeOS
           - AitherMail
           - AitherMaps
           - AitherNexus
           - AitherNotes
-          - AitherPrivacy
           - AitherSignIn
-          - AitherTerms
           - AitherWeather
           - AitherWeb
   repository_dispatch:
@@ -53,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$APP_NAME" in
-            AitherAI|AitherApps|AitherAppDownloads|AitherCalculator|AitherChat|AitherClock|AitherDashboard|AitherError404|AitherFiles|AitherGaming|AitherHomeOS|AitherMail|AitherMaps|AitherNexus|AitherNotes|AitherPrivacy|AitherSignIn|AitherTerms|AitherWeather|AitherWeb)
+            AitherAI|AitherApps|AitherCalculator|AitherChat|AitherClock|AitherDashboard|AitherFiles|AitherGaming|AitherMail|AitherMaps|AitherNexus|AitherNotes|AitherSignIn|AitherWeather|AitherWeb)
               ;;
             *)
               echo "::error::Unknown or excluded app: $APP_NAME"
