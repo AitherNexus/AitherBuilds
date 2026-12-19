@@ -1,35 +1,31 @@
-name: Build Aither Apps
+name: Build Aither App Files
+run-name: ${{ inputs.target }} App Files
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: App to build
+        description: The single app to build
         required: true
         type: choice
         options:
-          - all
           - AitherAppDownloads
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/build-all-apps.yml"
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: aither-builds-${{ github.ref }}
+  group: aither-build-${{ inputs.target }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   authorize:
-    name: Retrieve GitLab token securely from Aither Backend
+    name: Authorize build for ${{ inputs.target }}
     runs-on: ubuntu-latest
-    outputs:
-      gitlab_token: ${{ steps.token.outputs.gitlab_token }}
+    env:
+      APP_NAME: ${{ inputs.target }}
+      APP_FILES_NAME: ${{ inputs.target }} App Files
     steps:
       - name: Request GitHub Actions identity token
         id: identity
@@ -66,3 +62,8 @@ jobs:
             --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
             "https://gitlab.com/api/v4/user" \
             | jq -r '"Authenticated to GitLab as @" + .username'
+
+      - name: Confirm single-app build target
+        run: |
+          echo "Selected app: $APP_NAME"
+          echo "Build artifact name: $APP_FILES_NAME"
